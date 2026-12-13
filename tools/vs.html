@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G-LINE · 联机自测台（P0）</title>
+<style>
+  :root{
+    --bg:#0e1218; --card:#161c25; --line:rgba(255,255,255,.09);
+    --tx:#e8edf4; --tx2:#8d9aab; --red:#ff5d55; --blue:#49a7ff;
+    --ok:#5bd39a; --bad:#ff6b63; --amber:#e8b45e;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--tx);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  header{
+    display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:#11161d;
+  }
+  header h1{margin:0; font-size:15px; font-weight:600; letter-spacing:.02em}
+  header .sub{color:var(--tx2); font-size:12px}
+  .bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 16px;
+       border-bottom:1px solid var(--line); background:#121821}
+  label{display:inline-flex; align-items:center; gap:6px; color:var(--tx2); font-size:12.5px}
+  select,input[type=checkbox]{
+    background:#1b2330; color:var(--tx); border:1px solid var(--line);
+    border-radius:7px; padding:4px 8px; font-size:12.5px; outline:none;
+  }
+  input[type=checkbox]{padding:0; width:15px; height:15px; accent-color:#49a7ff}
+  button{
+    background:#1d2634; color:var(--tx); border:1px solid var(--line);
+    border-radius:8px; padding:6px 14px; font-size:12.5px; cursor:pointer;
+  }
+  button:hover{background:#243043}
+  button.primary{background:#1f3a5c; border-color:#2d5b8e; color:#cfe6ff}
+  button.primary:hover{background:#25496f}
+  .grow{flex:1}
+  .stat{font-size:12.5px; color:var(--tx2); display:flex; gap:16px; align-items:center; flex-wrap:wrap}
+  .stat b{color:var(--tx); font-weight:500}
+  .dot{display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--tx2); margin-right:5px}
+  .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.wait{background:var(--amber)}
+  main{display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--line);
+       height:calc(100vh - 108px); min-height:560px}
+  .pane{display:flex; flex-direction:column; background:var(--bg); min-width:0}
+  .pane .cap{
+    display:flex; align-items:center; gap:8px; padding:6px 12px;
+    font-size:12.5px; color:var(--tx2); border-bottom:1px solid var(--line);
+  }
+  .pane .cap b{font-weight:500; color:var(--tx)}
+  .pane:nth-child(1) .cap b{color:var(--red)}
+  .pane:nth-child(2) .cap b{color:var(--blue)}
+  iframe{flex:1; width:100%; border:0; background:var(--bg)}
+  @media (max-width:900px){
+    main{grid-template-columns:1fr; grid-template-rows:1fr 1fr; height:auto}
+    iframe{height:74vh}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>G-LINE · 联机自测台</h1>
+  <span class="sub">不开服务器，只验「两端各跑一遍规则会不会分叉」（正式联机请用 start.bat）</span>
+</header>
+
+<div class="bar">
+  <label>棋盘
+    <select id="size">
+      <option value="5x9">小 5×9</option>
+      <option value="7x15" selected>中 7×15</option>
+      <option value="11x19">大 11×19</option>
+      <option value="15x23">超大 15×23</option>
+      <option value="9x5">小 9×5（横）</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="cover"> 路径可覆盖</label>
+  <label><input type="checkbox" id="life"> 路径有寿命</label>
+  <label><input type="checkbox" id="ls"> 背水一战</label>
+  <button class="primary" id="btnStart">开始 / 重开</button>
+  <button id="btnAuto">自动对下 600 步</button>
+  <span class="grow"></span>
+  <div class="stat">
+    <span><span class="dot wait" id="dHash"></span>盘面 <b id="hashState">等待开始</b></span>
+    <span>步数 <b id="ply">0</b></span>
+    <span>已中继 <b id="relay">0</b></span>
+  </div>
+</div>
+
+<main>
+  <div class="pane">
+    <div class="cap"><b>红方</b> <span>先手 · 正式房间里每局换人，这里固定给 seat 0</span></div>
+    <iframe id="f0" title="红方"></iframe>
+  </div>
+  <div class="pane">
+    <div class="cap"><b>蓝方</b> <span>后手 · 入座自动翻转，自己那侧朝下</span></div>
+    <iframe id="f1" title="蓝方"></iframe>
+  </div>
+</main>
+
+<script>
+(function(){
+  'use strict';
+
+  var f0 = document.getElementById('f0');
+  var f1 = document.getElementById('f1');
+  var frames = [f0, f1];
+  var elSize  = document.getElementById('size');
+  var elCover = document.getElementById('cover');
+  var elLife  = document.getElementById('life');
+  var elLS    = document.getElementById('ls');
+  var elHash  = document.getElementById('hashState');
+  var elDot   = document.getElementById('dHash');
+  var elPly   = document.getElementById('ply');
+  var elRelay = document.getElementById('relay');
+
+  var cfg = null;
+  var moves = [];              // 中继过的落点，重连时原样发回去
+  var states = [null, null];   // 两端最近一次上报的 {hash, ply, ...}
+  var runId = 0;
+  var ready = [false, false];
+
+  function readCfg(){
+    var wh = elSize.value.split('x');
+    return {
+      W: +wh[0], H: +wh[1],
+      cover: elCover.checked,
+      life: elLife.checked,
+      lifeLen: 3,
+      lastStand: elLS.checked
+    };
+  }
+
+  function send(i, msg){
+    msg.__gline = 'net';
+    try { frames[i].contentWindow.postMessage(msg, '*'); } catch(e){}
+  }
+
+  function setHash(state, cls){
+    elHash.textContent = state;
+    elDot.className = 'dot ' + cls;
+  }
+
+  function boot(){
+    cfg = readCfg();
+    moves = [];
+    states = [null, null];
+    ready = [false, false];
+    runId++;
+    elPly.textContent = '0';
+    elRelay.textContent = '0';
+    setHash('等待两端就绪', 'wait');
+    var src = '../index.html?net=1&r=' + runId;
+    frames[0].src = src;
+    frames[1].src = src;
+  }
+
+  window.addEventListener('message', function(e){
+    var d = e.data;
+    if (!d || d.__gline !== 'net') return;
+    var from = (e.source === frames[0].contentWindow) ? 0
+             : (e.source === frames[1].contentWindow) ? 1 : -1;
+    if (from < 0) return;
+
+    if (d.kind === 'hello'){
+      ready[from] = true;
+      send(from, { kind:'start', cfg:cfg, seat:from });
+      /*
+       * 如果这一端是刷新的（父页面已经中继过若干步），
+       * 给完配置再补一份完整着法，让它从 0 重放回来 —— 这就是 P1 重连的雏形。
+       */
+      if (moves.length) send(from, { kind:'sync', moves: moves.slice() });
+      else if (ready[0] && ready[1]) setHash('已就绪 · 等待落子', 'wait');
+      return;
+    }
+
+    if (d.kind === 'move'){
+      /*
+       * 只接受「这一端自己下的」着法：如果 from=1 却自称 seat=0，
+       * 说明有人想替对手落子 —— 直接丢掉。
+       */
+      if (d.seat !== from) return;
+      moves.push(d.to);
+      elRelay.textContent = moves.length;
+      send(1 - from, { kind:'move', to:d.to, seq:d.seq, hash:d.hash, seat:d.seat });
+      return;
+    }
+
+    if (d.kind === 'state'){
+      states[from] = d;
+      if (states[0] && states[1] && states[0].ply === states[1].ply){
+        elPly.textContent = states[0].ply;
+        if (states[0].hash === states[1].hash){
+          setHash('一致 · ' + states[0].ply + ' 步', 'ok');
+        } else {
+          setHash('不一致！两端算出了不同的棋盘', 'bad');
+        }
+      }
+      return;
+    }
+
+    if (d.kind === 'syncReq'){
+      send(from, { kind:'sync', moves: moves.slice() });
+      return;
+    }
+
+    if (d.kind === 'fail'){
+      setHash('同步失败：' + d.msg, 'bad');
+    }
+  });
+
+  document.getElementById('btnStart').addEventListener('click', boot);
+  document.getElementById('btnAuto').addEventListener('click', function(){
+    send(0, { kind:'auto', steps:600 });
+    send(1, { kind:'auto', steps:600 });
+  });
+
+  /* 起手：两端各自加载完会主动 hello，这里只需要把页面挂上去 */
+  boot();
+})();
+</script>
+</body>
+</html>

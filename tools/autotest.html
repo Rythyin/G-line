@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>G-LINE 联机自动对下（无头自检）</title>
+<style>
+  body{background:#0e1218;color:#e8edf4;font:14px/1.6 system-ui,sans-serif;margin:0;padding:16px}
+  h1{font-size:15px;margin:0 0 8px}
+  #out{font-size:13px;color:#9fb0c4;white-space:pre-wrap}
+  iframe{width:1px;height:1px;border:0;opacity:0}
+</style>
+</head>
+<body>
+<h1>自动对下（用于 Chrome 无头自检，不需要人看）</h1>
+<div id="out">starting…</div>
+<iframe id="f0"></iframe>
+<iframe id="f1"></iframe>
+<script>
+(function(){
+  'use strict';
+  var f = [document.getElementById('f0'), document.getElementById('f1')];
+  var out = document.getElementById('out');
+  var Q = new URLSearchParams(location.search);
+  var CFG = {
+    W: +(Q.get('w') || 7),
+    H: +(Q.get('h') || 15),
+    cover: Q.get('cover') === '1',
+    life: Q.get('life') === '1',
+    lifeLen: 3,
+    lastStand: Q.get('ls') === '1'
+  };
+  var states = [null, null];
+  var started = false, finished = false, relayed = 0;
+
+  function say(s){ out.textContent = s; }
+
+  function send(i, msg){
+    msg.__gline = 'net';
+    try { f[i].contentWindow.postMessage(msg, '*'); } catch(e){}
+  }
+
+  function finish(why){
+    if (finished) return;
+    finished = true;
+    var A = f[0].contentWindow.__gline;
+    var B = f[1].contentWindow.__gline;
+    var same = A.hashOf() === B.hashOf();
+    var line = 'RESULT why=' + why +
+      ' plyA=' + A.G.ply + ' plyB=' + B.G.ply +
+      ' winnerA=' + A.G.winner + ' winnerB=' + B.G.winner +
+      ' hashEqual=' + same +
+      ' relayed=' + relayed +
+      ' chainSeen=' + (window.__chainSeen ? 1 : 0);
+    document.title = line;
+    say(line);
+  }
+
+  window.addEventListener('message', function(e){
+    var d = e.data;
+    if (!d || d.__gline !== 'net') return;
+    var from = (e.source === f[0].contentWindow) ? 0 : (e.source === f[1].contentWindow) ? 1 : -1;
+    if (from < 0) return;
+
+    if (d.kind === 'hello'){
+      send(from, { kind:'start', cfg:CFG, seat:from });
+      if (from === 1){
+        started = true;
+        shot('auto');
+      }
+      return;
+    }
+
+    if (d.kind === 'move'){
+      if (d.seat !== from) return;
+      relayed++;
+      send(1 - from, { kind:'move', to:d.to, seq:d.seq, hash:d.hash, seat:d.seat });
+      return;
+    }
+
+    if (d.kind === 'state'){
+      states[from] = d;
+      if (d.chain > 0) window.__chainSeen = 1;
+      if (states[0] && states[1] && states[0].ply === states[1].ply){
+        if (states[0].hash !== states[1].hash){
+          finish('hash-mismatch@' + states[0].ply);
+          return;
+        }
+        if (states[0].winner !== null) finish('game-over');
+      }
+      return;
+    }
+
+    if (d.kind === 'fail'){
+      finish('fail:' + d.msg);
+    }
+  });
+
+  function shot(why){
+    send(0, { kind:'auto', steps:400 });
+    send(1, { kind:'auto', steps:400 });
+    setTimeout(function(){ finish('watchdog-' + why); }, 90000);
+  }
+
+  f[0].src = '../index.html?net=1&r=auto';
+  f[1].src = '../index.html?net=1&r=auto';
+})();
+</script>
+</body>
+</html>
