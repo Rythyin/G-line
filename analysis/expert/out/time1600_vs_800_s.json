@@ -1,0 +1,178 @@
+{
+ "a": "hard:1600",
+ "b": "hard:800",
+ "n": 16,
+ "size": "s",
+ "cover": false,
+ "life": false,
+ "lastStand": false,
+ "aWin": 8,
+ "bWin": 8,
+ "draw": 0,
+ "errors": 0,
+ "winrate": 0.5,
+ "pliesAvg": 120.4375,
+ "ms": 212737,
+ "games": [
+  {
+   "ok": true,
+   "seed": 75433,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "stuckExt",
+   "plies": 80,
+   "aWin": false,
+   "ms": 70061
+  },
+  {
+   "ok": true,
+   "seed": 20000,
+   "aIsRed": false,
+   "winner": 0,
+   "reason": "goal",
+   "plies": 93,
+   "aWin": false,
+   "ms": 77941
+  },
+  {
+   "ok": true,
+   "seed": 59595,
+   "aIsRed": true,
+   "winner": 0,
+   "reason": "goal",
+   "plies": 99,
+   "aWin": true,
+   "ms": 79337
+  },
+  {
+   "ok": true,
+   "seed": 43757,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 90,
+   "aWin": false,
+   "ms": 92099
+  },
+  {
+   "ok": true,
+   "seed": 107109,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 90,
+   "aWin": false,
+   "ms": 92531
+  },
+  {
+   "ok": true,
+   "seed": 67514,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "stuckExt",
+   "plies": 111,
+   "aWin": true,
+   "ms": 97141
+  },
+  {
+   "ok": true,
+   "seed": 83352,
+   "aIsRed": false,
+   "winner": 0,
+   "reason": "stuckExt",
+   "plies": 149,
+   "aWin": false,
+   "ms": 125734
+  },
+  {
+   "ok": true,
+   "seed": 122947,
+   "aIsRed": true,
+   "winner": 0,
+   "reason": "goal",
+   "plies": 56,
+   "aWin": true,
+   "ms": 52588
+  },
+  {
+   "ok": true,
+   "seed": 51676,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 153,
+   "aWin": true,
+   "ms": 138710
+  },
+  {
+   "ok": true,
+   "seed": 115028,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 93,
+   "aWin": true,
+   "ms": 72325
+  },
+  {
+   "ok": true,
+   "seed": 91271,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 136,
+   "aWin": false,
+   "ms": 146892
+  },
+  {
+   "ok": true,
+   "seed": 35838,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 181,
+   "aWin": true,
+   "ms": 173175
+  },
+  {
+   "ok": true,
+   "seed": 99190,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "goal",
+   "plies": 180,
+   "aWin": true,
+   "ms": 174398
+  },
+  {
+   "ok": true,
+   "seed": 130866,
+   "aIsRed": false,
+   "winner": 1,
+   "reason": "stuckExt",
+   "plies": 111,
+   "aWin": true,
+   "ms": 99665
+  },
+  {
+   "ok": true,
+   "seed": 27919,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "stuckExt",
+   "plies": 183,
+   "aWin": false,
+   "ms": 186434
+  },
+  {
+   "ok": true,
+   "seed": 138785,
+   "aIsRed": true,
+   "winner": 1,
+   "reason": "stuckExt",
+   "plies": 122,
+   "aWin": false,
+   "ms": 119214
+  }
+ ]
+}

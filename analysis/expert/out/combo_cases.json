@@ -1,0 +1,275 @@
+[
+ {
+  "seed": 84190,
+  "ply": 113,
+  "turn": 0,
+  "combos": [
+   16,
+   2
+  ],
+  "played": 3
+ },
+ {
+  "seed": 271676,
+  "ply": 93,
+  "turn": 0,
+  "combos": [
+   17
+  ],
+  "played": 10
+ },
+ {
+  "seed": 255838,
+  "ply": 128,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 18
+ },
+ {
+  "seed": 350866,
+  "ply": 122,
+  "turn": 0,
+  "combos": [
+   16
+  ],
+  "played": 16
+ },
+ {
+  "seed": 398380,
+  "ply": 70,
+  "turn": 1,
+  "combos": [
+   89
+  ],
+  "played": 96
+ },
+ {
+  "seed": 422137,
+  "ply": 81,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 17
+ },
+ {
+  "seed": 422137,
+  "ply": 84,
+  "turn": 0,
+  "combos": [
+   14,
+   9
+  ],
+  "played": 16
+ },
+ {
+  "seed": 437975,
+  "ply": 72,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 18
+ },
+ {
+  "seed": 342947,
+  "ply": 200,
+  "turn": 1,
+  "combos": [
+   89
+  ],
+  "played": 89
+ },
+ {
+  "seed": 469651,
+  "ply": 80,
+  "turn": 0,
+  "combos": [
+   19
+  ],
+  "played": 19
+ },
+ {
+  "seed": 635950,
+  "ply": 44,
+  "turn": 1,
+  "combos": [
+   85
+  ],
+  "played": 85
+ },
+ {
+  "seed": 604274,
+  "ply": 102,
+  "turn": 0,
+  "combos": [
+   17
+  ],
+  "played": 17
+ },
+ {
+  "seed": 556760,
+  "ply": 139,
+  "turn": 1,
+  "combos": [
+   85
+  ],
+  "played": 85
+ },
+ {
+  "seed": 620112,
+  "ply": 114,
+  "turn": 1,
+  "combos": [
+   87
+  ],
+  "played": 87
+ },
+ {
+  "seed": 659707,
+  "ply": 76,
+  "turn": 0,
+  "combos": [
+   16,
+   17
+  ],
+  "played": 17
+ },
+ {
+  "seed": 715140,
+  "ply": 44,
+  "turn": 1,
+  "combos": [
+   85
+  ],
+  "played": 85
+ },
+ {
+  "seed": 683464,
+  "ply": 81,
+  "turn": 0,
+  "combos": [
+   17
+  ],
+  "played": 17
+ },
+ {
+  "seed": 723059,
+  "ply": 88,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 18
+ },
+ {
+  "seed": 651788,
+  "ply": 166,
+  "turn": 0,
+  "combos": [
+   14
+  ],
+  "played": 14
+ },
+ {
+  "seed": 691383,
+  "ply": 167,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 25
+ },
+ {
+  "seed": 320866,
+  "ply": 91,
+  "turn": 1,
+  "combos": [
+   88
+  ],
+  "played": 88
+ },
+ {
+  "seed": 225838,
+  "ply": 146,
+  "turn": 1,
+  "combos": [
+   85
+  ],
+  "played": 71
+ },
+ {
+  "seed": 305028,
+  "ply": 114,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 16
+ },
+ {
+  "seed": 336704,
+  "ply": 116,
+  "turn": 0,
+  "combos": [
+   18
+  ],
+  "played": 18
+ },
+ {
+  "seed": 297109,
+  "ply": 96,
+  "turn": 0,
+  "combos": [
+   24
+  ],
+  "played": 30
+ },
+ {
+  "seed": 265433,
+  "ply": 96,
+  "turn": 0,
+  "combos": [
+   24
+  ],
+  "played": 30
+ },
+ {
+  "seed": 376299,
+  "ply": 70,
+  "turn": 0,
+  "combos": [
+   19
+  ],
+  "played": 32
+ },
+ {
+  "seed": 376299,
+  "ply": 73,
+  "turn": 0,
+  "combos": [
+   19
+  ],
+  "played": 19
+ },
+ {
+  "seed": 392137,
+  "ply": 71,
+  "turn": 1,
+  "combos": [
+   86
+  ],
+  "played": 86
+ },
+ {
+  "seed": 431732,
+  "ply": 119,
+  "turn": 0,
+  "combos": [
+   19
+  ],
+  "played": 19
+ }
+]

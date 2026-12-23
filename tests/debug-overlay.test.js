@@ -10,7 +10,7 @@
         而且算的是「当前盘面轮到的那一方」。
 
    注意：那边的最高档叫「专家」，这边的最高档是「困难」（新引擎）。
-   两者等价，提示的预算取 LEVELS.hard；测试里把它压到 120ms 提速。
+   提示走最高档 expert，预算取 LEVELS.expert；测试里把它压到 120ms 提速。
    ============================================================ */
 const fs = require('fs');
 const vm = require('vm');
@@ -178,7 +178,9 @@ ok(edgeTrap === 0, `陷阱点里没有边界点（违例 ${edgeTrap}）`);
    ============================================================ */
 console.log('\n--- 3. AI 提示 ---');
 const oldBudget = A.LEVELS.hard.budget;
+const oldExpertBudget = A.LEVELS.expert.budget;
 A.LEVELS.hard.budget = 120;
+A.LEVELS.expert.budget = 120;
 
 /* 桥扫描可能已经把上一局走到终局；提示要在「还有着法」的局面测 */
 G.size = 's'; G.mode = 'pvp';
@@ -204,7 +206,7 @@ ok(H.best && msNow.some(m => m.k === H.best.k), '最优着法在合法着法里'
 ok(H.depth >= 1, `搜索到深度 ${H.depth}`);
 ok(H.best && H.best.to !== G.T[1-G.turn], '没有推荐自杀步');
 
-/* 第二段：把最优那一手真排掉再搜（提示内部会把档位临时切到困难） */
+/* 第二段：把最优那一手真排掉再搜（提示内部会把档位临时切到专家） */
 if (H.best){
   const keepDiff = G.diff;
   G.diff = 'hard';
@@ -259,6 +261,7 @@ if (G.winner !== null){
 
 A.exitReview(); flush();
 A.LEVELS.hard.budget = oldBudget;
+A.LEVELS.expert.budget = oldExpertBudget;
 G.showHint = false;
 
 /* ============================================================

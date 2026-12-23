@@ -74,7 +74,9 @@ const REPORTED = '3bj0130r.GrIua-GV8uHGeF';
 
 /* 测试提速：只压预算，不碰任何战术开关 */
 const SAVED_BUDGET = A.LEVELS.hard.budget;
+const SAVED_EBUDGET = A.LEVELS.expert.budget;
 A.LEVELS.hard.budget = 220;
+A.LEVELS.expert.budget = 220;
 
 /* ============================================================
    1. 档位开关
@@ -177,8 +179,11 @@ const sig = A.hintSig();
 A.computeHint(sig);
 const hintBest = A.HINT.best;
 ok(!!hintBest, '提示第一段算出了着法');
+const saveDiff4 = G.diff;
+G.diff = 'expert';
 const aiMove = A.aiThink();
 const dAI = A.stats().depth;
+G.diff = saveDiff4;
 /* 同深度必须同手；按时间片截断导致差一层时允许不同（侧栏的「深度」就是这个意思） */
 ok(!!hintBest && !!aiMove && (hintBest.to === aiMove.to || A.HINT.depth !== dAI),
    `同深度下提示与 AI 选同一手（提示 ${hintBest ? xy(hintBest.to) : '—'} d${A.HINT.depth} / AI ${aiMove ? xy(aiMove.to) : '—'} d${dAI}）`);
@@ -210,5 +215,6 @@ if (trapFound === 0){
 }
 
 A.LEVELS.hard.budget = SAVED_BUDGET;
+A.LEVELS.expert.budget = SAVED_EBUDGET;
 console.log('\n' + (fail ? '有 ' + fail + ' 项失败' : '全部通过'));
 process.exit(fail ? 1 : 0);

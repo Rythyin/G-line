@@ -98,6 +98,13 @@ if (L){
   /* 只有困难档需要「防送中点」这张更贵的安全网 */
   ok(L.simple.avoidGift === false && L.medium.avoidGift === false && L.hard.avoidGift === true,
      '防送中点安全网只挂在困难档');
+
+  /* 专家档：宏观回合引擎（W 精确终局），预算高于困难档，无噪声，安全网同困难档 */
+  ok(L.expert.engine === 'expert', `专家档走回合引擎（实际 ${L.expert.engine}）`);
+  ok(L.expert.budget >= L.hard.budget, `专家预算不低于困难（${L.expert.budget} vs ${L.hard.budget}）`);
+  ok(L.expert.noise === 0, '专家无噪声');
+  ok(L.expert.avoidStuck && L.expert.avoidGift && L.expert.avoidVrt && L.expert.trapMove,
+     '专家档沿用困难档四张安全网');
 }
 
 /* ============================================================
@@ -105,9 +112,15 @@ if (L){
    ============================================================ */
 console.log('\n--- B. 调度归属 ---');
 
-/* 用「旧引擎不建置换表」这一点来分辨：新引擎在 aiThinkN 里会 ttClear() */
-function engineTag(){
+/* 用「旧引擎不建置换表」这一点来分辨：新引擎在 aiThinkN 里会 ttClear()；
+   expert 档则看 EX_LAST（它与困难档同为 800ms，搜索统计可能逐节点相同） */
+function engineTag(diff){
   A.ttClear();
+  if (diff === 'expert'){
+    A.aiThink();
+    const e = A.EX_LAST();
+    return (e && (e.nodes > 0 || e.oracleHits > 0 || e.score >= 1000000)) ? 'expert' : 'legacy';
+  }
   const before = A.stats();
   A.aiThink();
   const after = A.stats();
@@ -123,17 +136,18 @@ function fresh(size, diff){
   G.turn = 1;          /* 让蓝方出手 */
 }
 
-for (const d of ['simple','medium','hard']){
+for (const d of ['simple','medium','hard','expert']){
   fresh('m', d);
-  const tag = engineTag();
-  const want = d === 'hard' ? 'new' : 'legacy';
+  const tag = engineTag(d);
+  const want = d === 'hard' ? 'new' : d === 'expert' ? 'expert' : 'legacy';
   /* 旧引擎有可能在噪声掷骰时提前返回、根本没进搜索；这里允许「看不出来」 */
-  if (tag === 'legacy' && want === 'new'){
+  if (tag === 'legacy' && want !== 'legacy'){
     /* 再试一次：新引擎无噪声，必定进搜索 */
     fresh('m', d);
-    ok(engineTag() === 'new', `${d} 档运行时进入新引擎`);
+    const tag2 = engineTag(d);
+    ok(tag2 === want, d === 'expert' ? 'expert 档运行时进入专家引擎' : `${d} 档运行时进入新引擎`);
   } else {
-    ok(tag === 'new' ? (want === 'new') : true, `${d} 档运行时不误用新引擎（判定 ${tag}）`);
+    ok(tag === want, `${d} 档运行时不误用其它引擎（判定 ${tag}）`);
   }
 }
 
@@ -142,7 +156,7 @@ for (const d of ['simple','medium','hard']){
    ============================================================ */
 console.log('\n--- C. 三档守规矩 ---');
 
-for (const d of ['simple','medium','hard']){
+for (const d of ['simple','medium','hard','expert']){
   let illegal = 0, suicide = 0, n = 0;
   fresh('s', d);
   /* 双人模式下 aiThink 照样能算，直接让它连走，不必改成 ai 模式 */
@@ -161,7 +175,7 @@ for (const d of ['simple','medium','hard']){
 }
 
 /* 中等与困难都不该主动自陷；简单档按设计可能犯错，不作硬性要求 */
-for (const d of ['medium','hard']){
+for (const d of ['medium','hard','expert']){
   let bad = 0, n = 0;
   fresh('m', d);
   while (G.winner === null && n < 40){
@@ -239,6 +253,12 @@ if (frozenPosition()){
 
   /* 两档旧引擎在同一预算档下深度应随预算提升 */
   ok(mp.depth >= sp.depth, `中等深度不低于简单（${mp.depth} vs ${sp.depth}）`);
+
+  /* 专家档：同局面能真实搜索并留下节点数（预算与困难同为 800ms） */
+  const ep = probeLevel('expert');
+  console.log(`     专家 深度 ${ep.depth} / ${ep.nodes} 节点 / ${ep.ms.toFixed(0)}ms → (${ep.to % G.W},${(ep.to / G.W) | 0})`);
+  ok(ep.nodes > 0, `专家档真实搜索过（${ep.nodes} 节点，深度 ${ep.depth}）`);
+  ok(ep.nodes > 0 && ep.depth >= 1, `专家档真实搜索过（${ep.nodes} 节点，深度 ${ep.depth}）`);
 } else {
   console.log('     （局面提前终局，跳过深度比较）');
 }
@@ -264,7 +284,7 @@ function noiseHits(diff, cover, trials){
   return hits / trials;
 }
 
-for (const d of ['simple','medium','hard']){
+for (const d of ['simple','medium','hard','expert']){
   fresh('m', d);
   G.cover = false;
   const off = A.aiNoiseRate(A.LEVELS[d]);

@@ -1,0 +1,49 @@
+{
+ "a": "expert:1600",
+ "b": "hard:800",
+ "baseSeed": 20261223,
+ "size": "s",
+ "openPlies": 4,
+ "serial": true,
+ "score": {
+  "expert": 3,
+  "hard": 0
+ },
+ "winner": "expert",
+ "totalMs": 188879,
+ "games": [
+  {
+   "game": 1,
+   "seed": 20261223,
+   "aIsRed": false,
+   "winner": 1,
+   "aWin": true,
+   "reason": "goal",
+   "plies": 50,
+   "ms": 27028,
+   "skHits": 0
+  },
+  {
+   "game": 2,
+   "seed": 20269142,
+   "aIsRed": true,
+   "winner": 0,
+   "aWin": true,
+   "reason": "goal",
+   "plies": 93,
+   "ms": 78011,
+   "skHits": 0
+  },
+  {
+   "game": 3,
+   "seed": 20277061,
+   "aIsRed": false,
+   "winner": 1,
+   "aWin": true,
+   "reason": "goal",
+   "plies": 93,
+   "ms": 83838,
+   "skHits": 0
+  }
+ ]
+}

@@ -240,8 +240,8 @@ fresh('m');
 }
 
 /* 三档都能出合法招 */
-console.log('\n--- D. 三档合法出招 ---');
-for (const diff of ['simple', 'medium', 'hard']){
+console.log('\n--- D. 四档合法出招 ---');
+for (const diff of ['simple', 'medium', 'hard', 'expert']){
   let legal = true, cnt = 0;
   fresh('m', diff);
   const t0 = Date.now();

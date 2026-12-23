@@ -1,0 +1,8 @@
+{
+ "positions": 223,
+ "complete": 223,
+ "mismatchVis": 0,
+ "mismatchExit": 0,
+ "mismatchWin": 0,
+ "badSamples": []
+}

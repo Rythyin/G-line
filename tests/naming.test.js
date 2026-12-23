@@ -92,7 +92,7 @@ function flush(){ let n=0; while (G.pending && n<20000){ const p=G.pending; G.pe
    ============================================================ */
 console.log('--- A. 棋谱码难度位 ---');
 
-ok(JSON.stringify(A.LEVEL_ORDER) === JSON.stringify(['simple','medium','hard']),
+ok(JSON.stringify(A.LEVEL_ORDER) === JSON.stringify(['simple','medium','hard','expert']),
    `档位顺序 ${JSON.stringify(A.LEVEL_ORDER)}`);
 ok(Object.keys(A.LEVELS).length === A.LEVEL_ORDER.length,
    `LEVELS 与 LEVEL_ORDER 数量一致（${Object.keys(A.LEVELS).length}）`);

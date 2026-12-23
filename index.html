@@ -841,7 +841,7 @@
         只认真陷阱；有逃路的假陷阱不进新表。</span>
       </p>
       <div class="row">
-        <span class="lab">AI 提示<em>用困难档算出我方最优 / 次优</em></span>
+        <span class="lab">AI 提示<em>用专家档算出我方最优 / 次优</em></span>
         <button class="switch" id="swHint" role="switch" aria-checked="false"><i></i></button>
       </div>
       <p class="hint" id="hintHint" style="display:none">
@@ -1011,7 +1011,7 @@
       <li><b>陷阱点</b>：标出「把棋子停在这里并交还回合，对手无论怎么走都逃不出我的路线表」的位置。
         方框标的是<b>嵌套表新长出来的点</b>（把真陷阱当新终点重算后新增的落点）；
         米白菱形表示「离陷阱只差一条边」—— 占掉那条边，这个点就成真陷阱。</li>
-      <li><b>AI 提示</b>：用最高的<b>困难</b>档算两步棋 —— 实线箭头 ① 是最优，虚线箭头 ② 是把最优那一手
+      <li><b>AI 提示</b>：用最高的<b>专家</b>档算两步棋 —— 实线箭头 ① 是最优，虚线箭头 ② 是把最优那一手
         <b>从搜索里真排掉</b>后重算的次优（不是排序第二的近似值）。<b>复盘里也能用</b>：轮到哪一方，就给那一方算。</li>
       <li>三者都只是纯查询：计算不落子、不改状态，关掉开关即恢复原样。陷阱与桥在晚期盘面上有毫秒级上限，超时会如实注明「部分点未判定」。</li>
     </ul>
@@ -1073,9 +1073,12 @@ var MAX_CHAIN = 4000;
  * engine 字段决定走哪一套，参数各自独立。
  */
 var LEVELS = {
-  simple: { engine:'legacy', depth: 9,  budget: 320, noise: 0.05, avoidStuck: true,  avoidGift: false },
-  medium: { engine:'legacy', depth: 20, budget: 800, noise: 0,    avoidStuck: true,  avoidGift: false },
-  hard  : { engine:'new',    depth: 20, budget: 800, noise: 0,    avoidStuck: true,  avoidGift: true,  avoidVrt: true,  trapMove: true }
+  simple: { engine:'legacy', depth: 9,  budget: 320,  noise: 0.05, avoidStuck: true,  avoidGift: false },
+  medium: { engine:'legacy', depth: 20, budget: 800,  noise: 0,    avoidStuck: true,  avoidGift: false },
+  hard  : { engine:'new',    depth: 20, budget: 800,  noise: 0,    avoidStuck: true,  avoidGift: true,  avoidVrt: true,  trapMove: true },
+  /* 专家档：在困难档引擎之上加「回合可达集 W」的精确终局判定（任意链长必胜 / 交还即负）
+     与安全交还评估；预算 800ms（与困难同预算）。v10 与原困难档同构，oracle 全关时逐节点等价。 */
+  expert: { engine:'expert', depth: 20, budget: 800,  noise: 0,    avoidStuck: true,  avoidGift: true,  avoidVrt: true,  trapMove: true }
 };
 
 /*
@@ -1089,12 +1092,13 @@ var LEVELS = {
  * 注意 order 的下标 + 1 就是棋谱码里的数字，序列化与反序列化都走
  * diffToCode() / codeToDiff()，不要在两处各写一遍。
  */
-var LEVEL_ORDER = ['simple', 'medium', 'hard'];
-var LEVEL_NAME  = { simple:'简单', medium:'中等', hard:'困难' };
+var LEVEL_ORDER = ['simple', 'medium', 'hard', 'expert'];
+var LEVEL_NAME  = { simple:'简单', medium:'中等', hard:'困难', expert:'专家' };
 var LEVEL_NOTE  = {
   simple: '旧引擎降到 320ms / 深度 9，还带一点随机，故意留出破绽。',
   medium: '旧引擎满血（800ms / 深度 20），不掷骰，走稳不犯错。',
-  hard:   '新引擎，带置换表与连锁延长，会算两步杀与陷阱手；另加防送中点、防把棋子停进对手的胜利路线表。'
+  hard:   '新引擎，带置换表与连锁延长，会算两步杀与陷阱手；另加防送中点、防把棋子停进对手的胜利路线表。',
+  expert: '宏观回合引擎：先算「本回合可达集 W」再搜索——任意长度连锁杀一步看穿，交还落点是否送表一步判定；800ms（与困难同预算）。'
 };
 
 /* 档位 → 棋谱码数字（1 起）；未知档位退回中等 */
@@ -5124,6 +5128,72 @@ function vrtExpandScore(edges, turn, pos){
 }
 
 /* ============================================================
+   桥手：桥割 + 同回合陷阱交付
+   ------------------------------------------------------------
+   compute 文档 21.8 把「切点 → 交付」的两步可达性留作未做的工作。
+   这里只取其中能精确判定的一类：桥割这一步触发连锁（额外步仍
+   在本回合），于是「切完还能不能走到 v」变成同回合内的可达性
+   问题 —— 直接复用 vrtFindTrapMove 就能回答：切完若能交付真
+   陷阱，这一手就是强制胜。
+
+   必要条件（缺一不可）：
+     ① m.k 是某桥点的预备边（cuts）；
+     ② m 不自杀、不进中点；
+     ③ m 触发续走（不触发就交还回合，棋子停不到 v 上，交付不成立）；
+     ④ 切完在续走局面里 vrtFindTrapMove 能交付真陷阱。
+
+   返回该着法 {to,k} 或 null。
+   ============================================================ */
+function bridgeComboMove(own, turn, K){
+  K = K || VRT_K;
+  var ms = movesAt(G.pos, G.restrict, own);
+  if (ms.length < 2) return null;
+  var i, j, m;
+  /* 先看有没有会触发的合法着法：一个都没有就不必扫桥点（省 1~10ms） */
+  var trigAny = false;
+  for (i=0;i<ms.length;i++){
+    m = ms[i];
+    if (m.to === G.T[turn] || m.to === G.T[1-turn]) continue;
+    if (isBoundary(m.to)){ trigAny = true; break; }
+    var pv0 = own.get(m.k);
+    own.set(m.k, turn);
+    var pvT = pathTriggered(G.pos, m.to, m.k, turn, own);
+    if (pv0 === undefined) own.delete(m.k); else own.set(m.k, pv0);
+    if (pvT){ trigAny = true; break; }
+  }
+  if (!trigAny) return null;
+
+  var r = computeBridgePoints(own, turn, K, BRIDGE_MOVE_MS);
+  if (r.cut || !r.pts.length) return null;
+  var cuts = new Set();
+  for (i=0;i<r.pts.length;i++){
+    var cs = r.pts[i].cuts || [];
+    for (j=0;j<cs.length;j++) cuts.add(cs[j]);
+  }
+  if (!cuts.size) return null;
+
+  var savePos = G.pos, saveRes = G.restrict;
+  for (i=0;i<ms.length;i++){
+    m = ms[i];
+    if (!cuts.has(m.k)) continue;
+    if (m.to === G.T[turn] || m.to === G.T[1-turn]) continue;
+    var old = own.get(m.k);
+    own.set(m.k, turn);
+    var pT = pathTriggered(savePos, m.to, m.k, turn, own);
+    var bT = isBoundary(m.to);
+    var ok = false;
+    if (pT || bT){
+      G.pos = m.to; G.restrict = bT;
+      ok = !!vrtFindTrapMove(own, turn, K);
+      G.pos = savePos; G.restrict = saveRes;
+    }
+    if (old === undefined) own.delete(m.k); else own.set(m.k, old);
+    if (ok) return m;
+  }
+  return null;
+}
+
+/* ============================================================
    迭代路线表：把「关得住对手的 d 点」当作新的底线中点
    ------------------------------------------------------------
    这是用户提出的机制。先把它的形状说准，因为我第一版实现错了方向。
@@ -5759,6 +5829,11 @@ var TRAP_MS_CAP = 30;       // 单方全图计算的时间上限（ms）
  */
 var BRIDGE_CACHE = { sig:'', r:[], b:[], cut:false, ms:0 };
 var BRIDGE_MS_CAP = 80;
+
+/* 桥手通道：桥割 + 同回合陷阱交付（实验开关，默认关）。 */
+var BRIDGE_MOVE = false;
+var BRIDGE_MOVE_MS = 40;      // AI 内桥点扫描的每方时限（ms）
+var BRIDGE_MOVE_HITS = 0;     // 桥手通道命中次数（统计用）
 function trapSig(){
   return G.ply + ':' + G.pos + ':' + G.turn + ':' + G.owner.size + ':' +
          G.edges.length + ':' + (RV.on ? RV.step : -1) + ':' + G.winner +
@@ -6453,6 +6528,10 @@ function aiThinkN(){
     var tm = vrtFindTrapMove(G.owner, root, VRT_K);
     if (tm && !(EX && EX.has(tm.k))) return tm;
   }
+  if (BRIDGE_MOVE && lvl.trapMove){
+    var bcm = bridgeComboMove(G.owner, root, VRT_K);
+    if (bcm && !(EX && EX.has(bcm.k))){ BRIDGE_MOVE_HITS++; return bcm; }
+  }
 
   var pool = [];
   for (i = 0; i < ms.length; i++) if (ms[i].to !== G.T[1-root]) pool.push(ms[i]);
@@ -6589,6 +6668,687 @@ function aiThinkN(){
 }
 
 /* ============================================================
+   专家档 · 宏观回合引擎（原型 v10）
+   ------------------------------------------------------------
+   模型：本游戏真正的决策单元是「一个回合」：一方触发连锁后可以
+   连走十几步，中间没有对手决策。单回合内是单人可达性问题：
+
+       W_t(E) = { p : 轮到 t、棋子在 p，t 能沿连锁在本回合内到达 T[t] }
+
+   反向闭包 O(N·deg)，与既有 computeVRT 逐点一致（1072 盘面 0 差异）。
+   W 给出两个精确终局判定，与深度无关：
+       p ∈ W_turn  ⇒ 本回合方必胜（任意链长）
+       p ∈ W_opp   ⇒ 若把回合交到 p，对手下一回合必胜
+   把这两条接进困难档同构的搜索（负极大 + 连锁延长 + 置换表 + 安全网）：
+     ① 节点入口先查 W_turn：命中即 +MATE（零深度截断杀）
+     ② 连锁延长上限 EXTLEN 可调（困难档截在 12，实测有 13–20 步的连锁决定胜负）
+     ③ 叶子评估默认沿用困难档 evalFull（自由边 BFS 距离差 ×46 等），可选叠加「安全交还点」项
+   其余（orderScore / 安全网 / 两步杀 / 陷阱手）与困难档同源同实现。
+   ============================================================ */
+var EX_OPTS = {
+  oracle: true,       // ① 节点入口 W_turn 精确必胜
+  exactKiller: true,  // 根节点「立即安静出口送对手 exactQ=false」必胜通道
+  oracleMode: 'auto', // 'all' | 'auto'（连锁节点与近叶节点才查） | 'leaf'（只叶子） | 'off'
+  extlen: 12,         // ② 连锁延长上限（困难档 = 12）
+  leafSafe: false,    // ③ 叶子叠加「安全交还点」项（需 exWin(opp)）
+  leafSafeW: 40,      // 安全交还点单价
+  moveOracle: true    // 着法级 oracle：安静着法送表即判 −MATE，不再展开子树
+};
+
+var EX_N = 0, EXD0 = null, EXD1 = null, EX_SH = null;
+function exShadow(){ if (!EX_SH || EX_SH.length !== EX_N) EX_SH = new Uint8Array(EX_N); return EX_SH; }
+var EX_NODES = 0, EX_ABORT = false, EX_DEADLINE = 0;
+var EX_LAST = { depth:0, nodes:0, ms:0, score:0, oracleHits:0, leafSafeCalls:0 };
+
+function exTables(){
+  if (EX_N === G.N && EXD0) return;
+  EX_N = G.N;
+  EXD0 = new Uint8Array(EX_N); EXD1 = new Uint8Array(EX_N);
+}
+function exAlongST(a, b){
+  var ax = ISAX[a], ay = ISAY[a], bx = ISAX[b], by = ISAY[b];
+  return (ax === 0 && bx === 0) || (ax === G.W-1 && bx === G.W-1) ||
+         (ay === 0 && by === 0) || (ay === G.H-1 && by === G.H-1);
+}
+function exTouches(to, turn, exk){
+  var a = ADJ[to], n = a.length;
+  for (var i = 0; i < n; i += 2){ if (a[i+1] !== exk && EA[a[i+1]] === turn) return true; }
+  return false;
+}
+/* W_t(E)，d[turn][...] 复用，dst 可指定独立缓冲（影子边重算用） */
+function exWin(turn, dst){
+  exTables();
+  var d = dst || (turn ? EXD1 : EXD0);
+  d.fill(0);
+  var N = G.N, T = G.T, tgt = T[turn], bad = T[1-turn];
+  var a = ADJ[tgt], i, q, to, k;
+  for (i = 0; i < a.length; i += 2){
+    to = a[i]; k = a[i+1];
+    if (to === bad || ISB[to] || EA[k] !== -1) continue;
+    d[to] = 1;
+  }
+  var cur = [], nxt = [], depth = 1;
+  for (q = 0; q < N; q++) if (d[q] === 1) cur.push(q);
+  while (cur.length && depth < 250){
+    nxt.length = 0;
+    for (var ci = 0; ci < cur.length; ci++){
+      q = cur[ci];
+      var qT = ISB[q] === 1, aq = ADJ[q];
+      if (!qT){ for (i = 0; i < aq.length; i += 2){ if (EA[aq[i+1]] === turn){ qT = true; break; } } }
+      if (!qT) continue;
+      for (i = 0; i < aq.length; i += 2){
+        var pp = aq[i], kk = aq[i+1];
+        if (d[pp] !== 0 || EA[kk] !== -1 || pp === bad || pp === tgt) continue;
+        if (ISB[pp] && exAlongST(pp, q)) continue;
+        d[pp] = depth + 1; nxt.push(pp);
+      }
+    }
+    cur = nxt.slice(); depth++;
+  }
+  return d;
+}
+
+/* 从 p 出发、W_turn 表里的一条取胜首着（要求 exWin(turn) 刚算过） */
+function exWinMove(turn, pos, restrict, EX){
+  /*
+   * 逐候选「先画边再看表」：把本步边写进 EA 后重新算 W_turn，要求 to 在那张
+   * 新表里仍可达。旧实现直接查画边前的 d[to]：若 to 的唯一取胜续走要沿刚画
+   * 的边原路返回（比如边界点只剩退回这一条空边），会被误判成必胜手，落子后
+   * 立刻 stuckExt（例：seed 509246 ply62 的 82→83）。
+   */
+  var tgt = G.T[turn], bad = G.T[1-turn];
+  var a = ADJ[pos], i;
+  for (i = 0; i < a.length; i += 2){
+    var to = a[i], k = a[i+1];
+    if (EA[k] !== -1) continue;
+    if (EX && EX.has(k)) continue;
+    if (restrict && alongB(pos, to)) continue;
+    if (to === bad) continue;
+    if (to === tgt) return { to:to, k:k };
+    if (!(trigAt(to, k, turn) || ISB[to] === 1)) continue;  // 不触发则回合结束，不能续走
+    EA[k] = turn;
+    var d = exWin(turn);
+    var good = d[to] > 0;
+    EA[k] = -1;
+    if (good) return { to:to, k:k };
+  }
+  return null;
+}
+
+/* ---------------- 叶子 ---------------- */
+function exLeaf(pos, turn, restrict, ply, ext, extlen){
+  /* 先做精确终局（W 判定与深度无关） */
+  if (EX_OPTS.oracle && EX_OPTS.oracleMode !== 'off'){
+    var dw = exWin(turn);
+    if (dw[pos] > 0) return MATE - ply;
+  }
+
+  /* 基础分：与困难档完全同源的叶子选择 */
+  var base = (ext < extlen) ? evalCheap(pos, turn, restrict, ply)
+                            : evalFor(pos, turn, restrict, ply);
+  if (!EX_OPTS.leafSafe) return base;
+  if (base >= MATE_IN || base <= -MATE_IN) return base;
+
+  EX_LAST.leafSafeCalls++;
+  var a0 = ADJ[pos], n0 = a0.length, ii, to0, k0;
+  var bad0 = G.T[1-turn], tgt0 = G.T[turn];
+  var wo = exWin(1 - turn);
+  var safe = 0, trig = 0, mob = 0;
+  for (ii = 0; ii < n0; ii += 2){
+    to0 = a0[ii]; k0 = a0[ii+1];
+    if (EA[k0] !== -1) continue;
+    if (restrict && alongB(pos, to0)) continue;
+    if (to0 === bad0) continue;
+    mob++;
+    if (to0 === tgt0){ safe++; continue; }
+    if (ISB[to0] === 1 || exTouches(to0, turn, k0)){ trig++; continue; }
+    if (wo[to0] === 0){ safe++; continue; }
+    EA[k0] = turn; var wo2 = exWin(1 - turn, exShadow()); EA[k0] = -1;
+    if (wo2[to0] !== 0) continue; else safe++;
+  }
+  if (!mob) return -MATE + ply;
+  if (safe === 0 && trig === 0) return -MATE + ply;
+  var w = EX_OPTS.leafSafeW || 40;
+  var bonus = (safe > 0) ? (w * Math.min(safe, 4) + 8 * Math.min(trig, 6))
+                         : (-420 + 26 * Math.min(trig, 6));
+  return (base + bonus) | 0;
+}
+
+/* ---------------- 负极大值（与困难档 nega 同构，参数化 extlen + 节点 oracle） ---------------- */
+function exNega(pos, turn, restrict, depth, alpha, beta, ply, key, ext, prevK, extlen){
+  EX_NODES++;
+  if ((EX_NODES & 15) === 0 && performance.now() > EX_DEADLINE){ EX_ABORT = true; return 0; }
+  if (EX_ABORT) return 0;
+
+  /* ① 零深度精确终局：轮到的一方在本回合内必胜（任意链长）。
+     只在「查了最可能命中」的位置查，避免每个节点一次 O(N·deg) 把深度拖低一层：
+       auto = 连锁节点（ext>0）与近叶节点（depth<=1） */
+  if (EX_OPTS.oracle){
+    var om = EX_OPTS.oracleMode || 'auto';
+    if (om === 'all' || (om === 'auto' && (ext > 0 || depth <= 1 || depth <= 0))){
+      var dw = exWin(turn);
+      if (dw[pos] > 0){ EX_LAST.oracleHits++; return MATE - ply; }
+    }
+  }
+
+  var ttOk = (depth > 0 || ext > 0);
+  var slot = -1, hitTo = -1;
+  if (ttOk){
+    slot = ttSlot(key);
+    if (ttGen[slot] === TT_GEN && ttKey[slot] === key){
+      var ed = ttDepth[slot], es = ttScore[slot], ef = ttFlag[slot];
+      /* MATE 分数随 ply 变化：入表时存「与 ply 无关」的形式（+ply），取出时还原（-ply） */
+      if (es >= MATE_IN) es -= ply;
+      else if (es <= -MATE_IN) es += ply;
+      if (ed >= depth){
+        if (ef === 0) return es;
+        if (ef === 1 && es <= alpha) return es;
+        if (ef === 2 && es >= beta) return es;
+      }
+      hitTo = ttMove[slot];
+    } else slot = -1;
+  }
+
+  var a = ADJ[pos], n = a.length, i, to, k, old;
+  var ms = [], bad = G.T[1-turn], winPt = G.T[turn];
+  var pk = G.cover ? prevK : -1;
+  for (i = 0; i < n; i += 2){
+    to = a[i]; k = a[i+1];
+    if (EA[k] !== -1 && !G.cover) continue;
+    if (G.cover && k === pk) continue;
+    if (restrict && alongB(pos, to)) continue;
+    if (to === bad) continue;
+    if (to === winPt) return MATE - ply;
+    ms.push({ to:to, k:k, _s:0 });
+  }
+  if (!ms.length) return -MATE + ply;
+
+  if (depth <= 0 && ext <= 0){
+    return exLeaf(pos, turn, restrict, ply, ext, extlen);
+  }
+
+  var kk = (ply < KILL.length) ? KILL[ply] : null;
+  orderScore(ms, pos, turn, hitTo, kk ? kk[0] : -1, kk ? kk[1] : -1);
+
+  /*
+   * 着法级 oracle：安静着法若把回合交到对手的 W 表内（影子边重算后仍在），
+   * 这一手必败（对手下一回合必胜）。直接记为 −MATE，不再展开子树。
+   * 对所有候选都成立时整节立刻返回，省掉整棵必败子树。
+   */
+  var loseMoves = null;
+  if (EX_OPTS.moveOracle){
+    var wo0 = exWin(1 - turn), anySafe = false;
+    for (i = 0; i < ms.length; i++){
+      var mt = ms[i].to, mk = ms[i].k;
+      if (ISB[mt] === 1 || exTouches(mt, turn, mk) || mt === winPt){ anySafe = true; continue; }
+      if (wo0[mt] === 0){ anySafe = true; continue; }
+      EA[mk] = turn; var woS = exWin(1 - turn, exShadow()); EA[mk] = -1;
+      if (woS[mt] !== 0){ (loseMoves || (loseMoves = {}))[mt] = 1; }
+      else anySafe = true;
+    }
+    if (loseMoves && !anySafe) return -MATE + ply + 1;    // 全部安静着法都送表，且没有续走着法
+  }
+
+  var best = -Infinity, bestTo = -1, orig = alpha, flag = 1;
+  for (i = 0; i < ms.length; i++){
+    to = ms[i].to; k = ms[i].k;
+    old = EA[k];
+    if (loseMoves && loseMoves[to]){
+      var vl = -MATE + ply + 1;
+      if (vl > best){ best = vl; bestTo = to; }
+      if (best > alpha) alpha = best;
+      if (alpha >= beta){ flag = 2; break; }
+      continue;
+    }
+    EA[k] = turn;
+    var cont = trigAt(to, k, turn) || ISB[to];
+    var nr = cont ? (ISB[to] === 1) : false;
+    var ne = cont ? ((ext > 0) ? ext - 1 : 0) : 0;
+    var ck = key ^ zEdge(k, turn) ^ zPos(pos) ^ zPos(to);
+    if (old !== -1) ck ^= zEdge(k, old);
+    if (!cont) ck ^= ZTURN;
+    if (nr !== restrict) ck ^= ZRES;
+    if (cont && ne > 0 && ne < extlen) ck ^= zExt(ne);
+    var v;
+    if (cont){
+      var nd = (ext > 0) ? depth : depth - 1;
+      v = exNega(to, turn, nr, nd, alpha, beta, ply + 1, ck, ne, k, extlen);
+    } else if (depth <= 0){
+      /* 与困难档 nega 的 else if (depth<=0) 对应：连锁在深度用尽处收尾，子节点用全量评估 */
+      v = -exLeaf(to, 1 - turn, nr, ply + 1, extlen, extlen);
+    } else {
+      v = -exNega(to, 1 - turn, nr, depth - 1, -beta, -alpha, ply + 1, ck, extlen, k, extlen);
+    }
+    EA[k] = old;
+    if (EX_ABORT) return (best === -Infinity) ? 0 : best;
+    if (v > best){ best = v; bestTo = to; }
+    if (best > alpha) alpha = best;
+    if (alpha >= beta){
+      if (!cont){
+        if (kk){ kk[1] = kk[0]; kk[0] = to; }
+        HIST[to] = (HIST[to] || 0) + depth * depth;
+      }
+      flag = 2;
+      break;
+    }
+    flag = (best <= orig) ? 1 : 0;
+  }
+
+  if (ttOk && !EX_ABORT){
+    var w = (slot >= 0) ? slot : ttSlot(key);
+    var st = best;
+    if (st >= MATE_IN) st += ply; else if (st <= -MATE_IN) st -= ply;
+    ttKey[w] = key; ttDepth[w] = depth; ttFlag[w] = flag;
+    ttScore[w] = st; ttMove[w] = bestTo; ttGen[w] = TT_GEN;
+  }
+  return best;
+}
+
+/* 根节点一层（与困难档 rootPass 同构） */
+function exRootPass(ordered, pos, root, restrict, d, lo, hi, key0, prevK, extlen){
+  var alpha = lo, beta = hi, bestMove = null, bestScore = -Infinity, old;
+  for (var j = 0; j < ordered.length; j++){
+    var to = ordered[j].to, k = ordered[j].k;
+    old = EA[k];
+    EA[k] = root;
+    var cont = trigAt(to, k, root) || ISB[to];
+    var nr = cont ? (ISB[to] === 1) : false;
+    var ck = key0 ^ zEdge(k, root) ^ zPos(pos) ^ zPos(to);
+    if (old !== -1) ck ^= zEdge(k, old);
+    if (!cont) ck ^= ZTURN;
+    if (nr !== restrict) ck ^= ZRES;
+    var v;
+    if (cont){
+      v = exNega(to, root, nr, d - 1, alpha, beta, 1, ck, extlen, k, extlen);
+    } else {
+      v = -exNega(to, 1 - root, nr, d - 1, -beta, -alpha, 1, ck, extlen, k, extlen);
+    }
+    EA[k] = old;
+    if (EX_ABORT) break;
+    if (v > bestScore){ bestScore = v; bestMove = ordered[j]; }
+    if (v > alpha) alpha = v;
+    if (alpha >= beta && j + 1 < ordered.length) break;
+  }
+  return { score:bestScore, move:bestMove };
+}
+
+/* ============================================================
+   安全落点 · 精确 Q 与 exact killer（注入到专家档根节点）
+   ------------------------------------------------------------
+   Q_pess：安静出口只按「末边影子」判安全（保守：判安全必真）。
+   Q_opt ：把本回合可达集 R 内全部空边视作已画掉（乐观阻塞；判不安全必真）。
+   Q_exact：DFS 枚举本回合实际 trail（边实时写进 EA、对手 W 由 exWin 重算），
+            并只用 Q_opt 做剪枝 + (顶点, 已画边集) 失败状态记忆化。
+   exact killer：立即安静出口 c 走后对手 fresh 状态 Q_exact=false
+            ⇒ 对手不能胜且任何 trail 都交还到 W_mover 内 ⇒ 我方下一回合必胜。
+   ============================================================ */
+var SK_CAP = 600;
+var SK_N = 0, SK_A = null, SK_VIS = null, SK_W0 = null, SK_W1 = null, SK_EK = null, SK_XI = null;
+var SK_HITS = 0, SK_TRIED = 0, SK_NODES = 0, SK_ABORT = 0;
+
+function skInit(){
+  buildTables();
+  var N = G.N;
+  if (SK_N === N && SK_A) return;
+  SK_N = N;
+  SK_A = new Uint8Array(N); SK_VIS = new Uint8Array(N);
+  SK_W0 = new Uint8Array(N); SK_W1 = new Uint8Array(N);
+  SK_XI = new Int16Array(N * N); SK_XI.fill(-1);
+  SK_EK = [];
+  for (var v = 0; v < N; v++){
+    var nb = G.NB[v];
+    for (var i = 0; i < nb.length; i++){
+      if (nb[i].to > v){ SK_XI[nb[i].k] = SK_EK.length; SK_EK.push(nb[i].k); }
+    }
+  }
+}
+function skBuildS(turn, dst){
+  var N = SK_N, v, i, k;
+  dst.fill(0);
+  for (v = 0; v < N; v++) if (ISB[v]) dst[v] = 1;
+  for (i = 0; i < SK_EK.length; i++){
+    k = SK_EK[i];
+    if (EA[k] === turn){ dst[(k / N) | 0] = 1; dst[k % N] = 1; }
+  }
+  return dst;
+}
+/* 单回合闭包（与 safeland_core.turnClosure 同构）；返回 {win, exits, vis} */
+function skClosure(turn, pos, anchor, restrict){
+  skInit();
+  var N = SK_N, tgt = G.T[turn], bad = G.T[1 - turn];
+  skBuildS(turn, SK_A);
+  if (anchor >= 0) SK_A[anchor] = 1;
+  var vis = SK_VIS; vis.fill(0);
+  var q = [pos]; vis[pos] = 1;
+  var win = false, exits = [], h, j, u, a, n, r, v, k;
+  for (h = 0; h < q.length; h++){
+    u = q[h];
+    r = (ISB[u] === 1) && (u === pos ? !!restrict : true);
+    a = ADJ[u]; n = a.length;
+    for (j = 0; j < n; j += 2){
+      v = a[j]; k = a[j + 1];
+      if (EA[k] !== -1) continue;
+      if (r && alongB(u, v)) continue;
+      if (v === bad) continue;
+      if (v === tgt){ win = true; continue; }
+      if (SK_A[v]){
+        if (!vis[v]){ vis[v] = 1; q.push(v); }
+      } else {
+        exits.push({ u: u, v: v, k: k });
+      }
+    }
+  }
+  return { win: win, exits: exits, vis: vis, n: q.length };
+}
+/* Q_pess：本回合胜 或 有只按末边影子判安全的安静出口 */
+function skStateQ(mover, pos, anchor, restrict){
+  var cl = skClosure(mover, pos, anchor, restrict);
+  if (cl.win) return true;
+  if (!cl.exits.length) return false;
+  var o = 1 - mover, ex = cl.exits, i, e, old;
+  exWin(o, SK_W0);
+  for (i = 0; i < ex.length; i++){
+    e = ex[i];
+    if (SK_W0[e.v] === 0) return true;
+    old = EA[e.k]; EA[e.k] = mover;
+    exWin(o, SK_W1);
+    var sf = (SK_W1[e.v] === 0);
+    EA[e.k] = old;
+    if (sf) return true;
+  }
+  return false;
+}
+/* Q_opt：把可达集 R 内全部空边视作已画（最乐观阻塞）仍有安全出口/可胜 */
+function skQoptSafe(mover, pos, anchor, restrict){
+  var cl = skClosure(mover, pos, anchor, restrict);
+  if (cl.win) return true;
+  var N = SK_N, o = 1 - mover, vis = cl.vis, i, k, e, old;
+  var blocked = [];
+  for (i = 0; i < SK_EK.length; i++){
+    k = SK_EK[i];
+    if (EA[k] !== -1) continue;
+    if (vis[(k / N) | 0] && vis[k % N]){ EA[k] = mover; blocked.push(k); }
+  }
+  exWin(o, SK_W0);
+  var res = false;
+  for (i = 0; i < cl.exits.length; i++){
+    e = cl.exits[i];
+    if (SK_W0[e.v] === 0){ res = true; break; }
+    old = EA[e.k]; EA[e.k] = mover;
+    exWin(o, SK_W1);
+    var sf = (SK_W1[e.v] === 0);
+    EA[e.k] = old;
+    if (sf){ res = true; break; }
+  }
+  for (i = 0; i < blocked.length; i++) EA[blocked[i]] = -1;
+  return res;
+}
+/* Q_exact：DFS 实际 trail（边实时入 EA），乐观剪枝 + 失败状态记忆化。
+   节点超限返回 aborted=true（调用方按「未知/非 killer」保守处理）。 */
+function skExactQ(mover, pos, anchor, restrict, cap){
+  skInit();
+  var N = SK_N, tgt = G.T[mover], bad = G.T[1 - mover], o = 1 - mover;
+  skBuildS(mover, SK_A);
+  if (anchor >= 0) SK_A[anchor] = 1;
+  var nodes = 0, aborted = false;
+
+  function safeExitNow(u){
+    exWin(o, SK_W0);
+    var a = ADJ[u], n = a.length, j, v, k, ok;
+    for (j = 0; j < n; j += 2){
+      v = a[j]; k = a[j + 1];
+      if (EA[k] !== -1) continue;
+      if (v === bad) continue;
+      if (ISB[u] === 1 && alongB(u, v)) continue;
+      if (v === tgt) return true;
+      if (SK_A[v]) continue;
+      if (SK_W0[v] === 0) return true;
+      EA[k] = mover;
+      exWin(o, SK_W1);
+      ok = (SK_W1[v] === 0);
+      EA[k] = -1;
+      if (ok) return true;
+    }
+    return false;
+  }
+  function optimisticPossible(u){
+    SK_VIS.fill(0);
+    var q = [u]; SK_VIS[u] = 1;
+    var h, j, x, a, n, v, k;
+    for (h = 0; h < q.length; h++){
+      x = q[h]; a = ADJ[x]; n = a.length;
+      for (j = 0; j < n; j += 2){
+        v = a[j]; k = a[j + 1];
+        if (EA[k] !== -1) continue;
+        if (ISB[x] === 1 && alongB(x, v)) continue;
+        if (v === bad) continue;
+        if (v === tgt) return true;
+        if (SK_A[v] && !SK_VIS[v]){ SK_VIS[v] = 1; q.push(v); }
+      }
+    }
+    var blocked = [], i;
+    for (i = 0; i < SK_EK.length; i++){
+      k = SK_EK[i];
+      if (EA[k] !== -1) continue;
+      if (SK_VIS[(k / N) | 0] && SK_VIS[k % N]){ EA[k] = mover; blocked.push(k); }
+    }
+    exWin(o, SK_W0);
+    var possible = false, ok;
+    for (h = 0; h < q.length && !possible; h++){
+      x = q[h]; a = ADJ[x]; n = a.length;
+      for (j = 0; j < n; j += 2){
+        v = a[j]; k = a[j + 1];
+        if (EA[k] !== -1) continue;
+        if (v === bad) continue;
+        if (v === tgt){ possible = true; break; }
+        if (SK_A[v]) continue;
+        if (ISB[x] === 1 && alongB(x, v)) continue;
+        if (SK_W0[v] === 0){ possible = true; break; }
+        EA[k] = mover;
+        exWin(o, SK_W1);
+        ok = (SK_W1[v] === 0);
+        EA[k] = -1;
+        if (ok){ possible = true; break; }
+      }
+    }
+    for (i = 0; i < blocked.length; i++) EA[blocked[i]] = -1;
+    return possible;
+  }
+  /* 失败状态记忆化：(当前点, 本回合已画边集) */
+  var nW = (SK_EK.length + 31) >> 5;
+  var words = new Array(nW), wi;
+  for (wi = 0; wi < nW; wi++) words[wi] = 0;
+  var failed = new Set();
+  function setBit(k, on){
+    var ix = SK_XI[k], w = ix >> 5, m = 1 << (ix & 31);
+    if (on) words[w] = (words[w] | m) >>> 0; else words[w] = (words[w] & ~m) >>> 0;
+  }
+  function dfs(u, isRoot){
+    nodes++;
+    if (nodes > cap){ aborted = true; return false; }
+    var key = null;
+    if (!isRoot){
+      key = u + '|' + words.join(',');
+      if (failed.has(key)) return false;
+    }
+    if (safeExitNow(u)) return true;
+    if (aborted) return false;
+    var a = ADJ[u], n = a.length, j, v, k;
+    for (j = 0; j < n; j += 2){
+      v = a[j]; k = a[j + 1];
+      if (EA[k] !== -1) continue;
+      if (!SK_A[v]) continue;
+      if (v === bad) continue;
+      if (v === tgt) return true;
+      if (ISB[u] === 1 && alongB(u, v)){
+        if (!(isRoot && !restrict)) continue;
+      }
+      EA[k] = mover;
+      setBit(k, true);
+      if (optimisticPossible(v) && dfs(v, false)){ setBit(k, false); EA[k] = -1; return true; }
+      setBit(k, false);
+      EA[k] = -1;
+      if (aborted) return false;
+    }
+    if (key !== null) failed.add(key);
+    return false;
+  }
+  var ok = dfs(pos, true);
+  return { ok: ok, nodes: nodes, aborted: aborted };
+}
+/* 根节点通道：立即安静候选送对手进入 Q_exact=false（严格必胜，两步内） */
+function skExactKillerMove(ms, pos, root, restrict, EX){
+  SK_TRIED++;
+  if (G.cover || G.life) return null;
+  skInit();
+  syncSearch();
+  var tgt = G.T[root], bad = G.T[1 - root], opp = 1 - root, i, c, to, k, old, hit, qp, r;
+  for (i = 0; i < ms.length; i++){
+    c = ms[i]; to = c.to; k = c.k;
+    if (to === bad || to === tgt) continue;
+    if (EX && EX.has(k)) continue;
+    if (ISB[to] === 1) continue;
+    if (trigAt(to, k, root)) continue;          /* 非立即交还（会续走），交给搜索 */
+    old = EA[k]; EA[k] = root;
+    hit = false;
+    qp = skStateQ(opp, to, to, false);
+    if (!qp){
+      if (!skQoptSafe(opp, to, to, false)){
+        hit = true;                              /* 有穷必败证书 Q_opt=false */
+      } else {
+        r = skExactQ(opp, to, to, false, SK_CAP);
+        SK_NODES += r.nodes;
+        if (r.aborted) SK_ABORT++;               /* 超限：未知，保守不截 */
+        else if (!r.ok) hit = true;              /* 窄带精确：真无逃路 */
+      }
+    }
+    EA[k] = old;
+    if (hit){ SK_HITS++; return c; }
+  }
+  return null;
+}
+
+/* ---------------- 主入口（与困难档 aiThinkN 同构） ---------------- */
+function aiThinkE(){
+  EX_LAST = { depth:0, nodes:0, ms:0, score:0, oracleHits:0, leafSafeCalls:0 };
+  if (G.cover || G.life){
+    /* 变体规则下边可被覆盖/消失，W 的「只增不减」不再成立 → 退回困难档引擎 */
+    var sd = G.diff; G.diff = 'hard'; var rr = aiThinkN(); G.diff = sd; return rr;
+  }
+  var root = G.turn;
+  buildTables();
+  var ms = movesAt(G.pos, G.restrict);
+  if (!ms.length) return null;
+  var i, m;
+  if (THINK_EXCLUDE){
+    var xe = [];
+    for (i = 0; i < ms.length; i++) if (!THINK_EXCLUDE.has(ms[i].k)) xe.push(ms[i]);
+    if (!xe.length) return null;
+    ms = xe;
+  }
+  for (i = 0; i < ms.length; i++) if (ms[i].to === G.T[root]) return ms[i];
+  /* 一回合必胜（任意链长）：quickWinTwo 只认「触发一步 + 直接进中点」，更长的连锁杀由 W 表精确给出 */
+  if (EX_OPTS.oracle && EX_OPTS.oracleMode !== 'off'){
+    syncSearch();
+    var dwr = exWin(root);
+    if (dwr[G.pos] > 0){
+      var wm = exWinMove(root, G.pos, G.restrict, THINK_EXCLUDE);
+      if (wm){ EX_LAST = { depth:0, nodes:EX_NODES, ms:0, score:MATE, oracleHits:1, leafSafeCalls:0 }; return wm; }
+    }
+  }
+  if (quickWinTwo(ms, G.pos, root)){
+    for (i = 0; i < ms.length; i++){
+      m = ms[i];
+      if (m.to === G.T[root]) return m;
+      var pv = G.owner.get(m.k);
+      G.owner.set(m.k, root);
+      var p0 = pathTriggered(G.pos, m.to, m.k, root, G.owner);
+      var b0 = isBoundary(m.to);
+      var hit = false;
+      if (p0 || b0){
+        var n0 = movesAt(m.to, b0, G.owner, m.k);
+        for (var q = 0; q < n0.length; q++) if (n0[q].to === G.T[root]){ hit = true; break; }
+      }
+      if (pv === undefined) G.owner.delete(m.k); else G.owner.set(m.k, pv);
+      if (hit) return m;
+    }
+  }
+  var tm = vrtFindTrapMove(G.owner, root, VRT_K);
+  if (tm && !(THINK_EXCLUDE && THINK_EXCLUDE.has(tm.k))) return tm;
+  if (BRIDGE_MOVE){
+    var bcm = bridgeComboMove(G.owner, root, VRT_K);
+    if (bcm && !(THINK_EXCLUDE && THINK_EXCLUDE.has(bcm.k))){ BRIDGE_MOVE_HITS++; return bcm; }
+  }
+  if (EX_OPTS.exactKiller){
+    var skm = skExactKillerMove(ms, G.pos, root, G.restrict, THINK_EXCLUDE);
+    if (skm) return skm;
+  }
+  var pool = [];
+  for (i = 0; i < ms.length; i++) if (ms[i].to !== G.T[1-root]) pool.push(ms[i]);
+  if (!pool.length) return ms[0];
+
+  if (!HIST || HIST.length !== G.N) HIST = new Int32Array(G.N);
+  else HIST.fill(0);
+  if (THINK_EXCLUDE){
+    var kept = [];
+    for (i = 0; i < pool.length; i++) if (!THINK_EXCLUDE.has(pool[i].k)) kept.push(pool[i]);
+    pool = kept;
+    if (!pool.length) return null;
+  }
+
+  var safe = [];
+  for (i = 0; i < pool.length; i++)
+    if (!selfStuckAfter(G.owner, G.pos, pool[i].to, root, G.prevK)) safe.push(pool[i]);
+  if (safe.length) pool = safe;
+  var noGift = [];
+  for (i = 0; i < pool.length; i++)
+    if (!isGift(G.owner, G.pos, pool[i].to, root, G.prevK)) noGift.push(pool[i]);
+  if (noGift.length) pool = noGift;
+  if (pool.length > 1){
+    var oppT = 1 - root, vKept = [];
+    for (i = 0; i < pool.length; i++){
+      var vm = pool[i];
+      if (vm.to === G.T[oppT]){ vKept.push(vm); continue; }
+      if (pathTriggered(G.pos, vm.to, vm.k, root, G.owner) || isBoundary(vm.to)){ vKept.push(vm); continue; }
+      var vD = vrtOppDistAfter(G.owner, oppT, G.pos, vm.to, vm.k);
+      if (vD < VRT_GUARD_MIN) vKept.push(vm);
+    }
+    if (vKept.length) pool = vKept;
+  }
+
+  syncSearch();
+  NODES = 0; ABORT = false; ttClear();
+  KILL = new Array(256);
+  for (i = 0; i < 256; i++) KILL[i] = [0, 0];
+  EX_ABORT = false; EX_NODES = 0;
+  EX_LAST = { depth:0, nodes:0, ms:0, score:0, oracleHits:0, leafSafeCalls:0 };
+
+  var key0 = rootKey(G.owner, G.pos, root, G.restrict, G.prevK);
+  var ordered = orderScore(pool.slice(), G.pos, root, -1, -1, -1);
+  var lvl = LEVELS[G.diff] || LEVELS.expert;
+  var budget = (G.budgetOverride > 0) ? G.budgetOverride : lvl.budget;
+  var t0 = performance.now();
+  EX_DEADLINE = t0 + budget;
+  var extlen = EX_OPTS.extlen;
+
+  var bestMove = ordered[0], bestScore = 0, doneD = 0;
+  for (var d = 1; d <= lvl.depth; d++){
+    var got = exRootPass(ordered, G.pos, root, G.restrict, d, -Infinity, Infinity, key0, G.prevK, extlen);
+    if (EX_ABORT || !got || !got.move) break;
+    bestMove = got.move; bestScore = got.score; doneD = d;
+    ordered = [bestMove].concat(ordered.filter(function(x){ return x !== bestMove; }));
+    if (bestScore >= MATE_IN) break;
+    var spent = performance.now() - t0, left = EX_DEADLINE - performance.now();
+    if (left <= 0) break;
+    if (d > 1 && spent > left) break;
+  }
+  EX_LAST.depth = doneD; EX_LAST.nodes = EX_NODES; EX_LAST.score = bestScore;
+  EX_LAST.ms = Math.round(performance.now() - t0);
+  if (typeof LAST_DEPTH !== 'undefined'){ LAST_DEPTH = doneD; LAST_NODES = EX_NODES; LAST_MS = EX_LAST.ms; }
+  return bestMove;
+}
+
+/* ============================================================
    AI · 调度
    ------------------------------------------------------------
    LEVELS 的 engine 字段决定用哪一套：
@@ -6598,7 +7358,9 @@ function aiThinkN(){
    ============================================================ */
 function aiThink(){
   var lvl = LEVELS[G.diff] || LEVELS.hard;
-  return (lvl.engine === 'legacy') ? aiThinkL() : aiThinkN();
+  if (lvl.engine === 'legacy') return aiThinkL();
+  if (lvl.engine === 'expert') return aiThinkE();
+  return aiThinkN();
 }
 
 /*
@@ -6628,7 +7390,7 @@ function aiProbeDepth(d){
 }
 
 /* ============================================================
-   AI 提示：用困难档算「我方最优 / 次优」
+   AI 提示：用专家档算「我方最优 / 次优」
    ------------------------------------------------------------
    两遍搜索，不是一遍：
        第一遍 → 最优（best）
@@ -6641,22 +7403,21 @@ function aiProbeDepth(d){
    里已经踩过一次（那里因此改成了「提名 + 窄窗复核」）。
    所以这里选最朴素也最准的做法：真排掉、重搜一遍。
 
-   代价：两倍预算。困难档 800ms → 提示一次约 1.6s。
+   代价：两倍预算。专家档 800ms → 提示一次约 1.6s。
    好在它是**异步**的（setTimeout 起跑，先让页面把「计算中」画出来），
    而且只在轮到我方时算，不会和 AI 自己的思考抢时间。
    ============================================================ */
 var HINT = { sig:'', best:null, second:null, depth:0, depth2:0, ms:0, busy:false, note:'', stage:0 };
 /*
- * 提示用哪一档的预算：本项目的最高档「困难」。
- *
- * 那边是「专家」，这边三档里最高的就是「困难」（新引擎，800ms），
- * 两者等价。G-line 从不按连锁打折预算，所以这里直接取档位预算；
- * 用 budgetOverride 交过去，aiThink 内部会优先读它。
+ * 提示用哪一档：本项目的最高档「专家」（800ms，与困难同预算）。
+ * 提示走 expert（含 W 表精确终局与 exact killer）；G-line 从不按连锁
+ * 打折预算，所以这里直接取档位预算，用 budgetOverride 交过去，
+ * aiThink 内部会优先读它。
  *
  * 提示是**两段式**（① 最优、② 次优各算一遍），
  * 点一次约 2 × 800ms。这是刻意保留的：提示是玩家主动要求的，宁慢勿错。
  */
-function hintBudget(){ return LEVELS.hard.budget; }
+function hintBudget(){ return LEVELS.expert.budget; }
 
 /*
  * 提示的识别签名。
@@ -6843,7 +7604,7 @@ function computeHint(sig){
   var best = null, d1 = 0;
 
   try {
-    G.diff = 'hard';
+    G.diff = 'expert';
     G.budgetOverride = hintBudget();
     best = aiThink();
     d1 = LAST_DEPTH;
@@ -6902,7 +7663,7 @@ function hintSecondPass(sig, best){
   var t0 = performance.now();
   var second = null, d2 = 0;
   try {
-    G.diff = 'hard';
+    G.diff = 'expert';
     G.budgetOverride = hintBudget();
     THINK_EXCLUDE = new Set([best.k]);
     second = aiThink();
@@ -8734,7 +9495,10 @@ function saveSettings(){
 /* 测试钩子 */
 window.__gline = {
   G:G, newGame:newGame, applyMove:applyMove, legalAt:legalAt, movesAt:movesAt,
-  aiThink:aiThink, aiThinkL:aiThinkL, aiThinkN:aiThinkN, LEVELS:LEVELS, aiNoiseRate:aiNoiseRate,
+  aiThink:aiThink, aiThinkL:aiThinkL, aiThinkN:aiThinkN, aiThinkE:aiThinkE, LEVELS:LEVELS, aiNoiseRate:aiNoiseRate,
+  exWin:exWin, EX_OPTS:EX_OPTS, EX_LAST:function(){ return EX_LAST; },
+  skExactKillerMove:skExactKillerMove, skExactQ:skExactQ, skStateQ:skStateQ, skQoptSafe:skQoptSafe,
+  skClosure:skClosure, skHits:function(){ return SK_HITS; }, skTried:function(){ return SK_TRIED; }, skNodes:function(){ return SK_NODES; }, skAbort:function(){ return SK_ABORT; },
   LEVEL_ORDER:LEVEL_ORDER, LEVEL_NAME:LEVEL_NAME, LEVEL_NOTE:LEVEL_NOTE,
   diffToCode:diffToCode, codeToDiff:codeToDiff, sideName:sideName, sideShort:sideShort,
   buildDiffSeg:buildDiffSeg, updateUI:updateUI,
@@ -8773,6 +9537,8 @@ window.__gline = {
   computeBridgePoints:computeBridgePoints, vrtBridgeProbe:vrtBridgeProbe,
   vrtIsTrapExact:vrtIsTrapExact, trapPointMap:trapPointMap, bridgePointMap:bridgePointMap,
   vrtFindTrapMove:vrtFindTrapMove, vrtOppDistAfter:vrtOppDistAfter,
+  bridgeComboMove:bridgeComboMove, setBridgeMove:function(on){ BRIDGE_MOVE = !!on; }, bridgeMoveOn:function(){ return BRIDGE_MOVE; },
+  bridgeMoveHits:function(){ return BRIDGE_MOVE_HITS; }, bridgeMoveReset:function(){ BRIDGE_MOVE_HITS = 0; },
   vrtProbe:function(){ return { checked:VRT_CHECKED, cut:VRT_GUARD_CUT }; },
   trapSig:trapSig, trapAfterMove:trapAfterMove,
   HINT:HINT, maybeHint:maybeHint, computeHint:computeHint, hintSig:hintSig,
