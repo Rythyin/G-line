@@ -5918,6 +5918,7 @@ var MATE_IN = MATE - 1000;          // 分数越过此线视为「已算出杀�
 
 /* ---------- 搜索用扁平表 ---------- */
 var SE = 0;                 // 边表容量 = N*N（边键 = a*N+b 的取值范围）
+var SE_W = 0, SE_H = 0;     // 当前扁平表对应的棋盘宽高（同 N 旋转盘也要重建）
 var EA = null;              // Int8Array：edgeKey -> 0/1，-1 为空
 var ADJ = null;             // ADJ[v] = Int32Array [to, edge, to, edge, ...]
 var NBR = null;             // NBR[v] = Int32Array 纯邻居点
@@ -5982,8 +5983,8 @@ function rootKey(own, pos, turn, restrict, prevK){
 /* ---------- 建表 / 同步 ---------- */
 function buildTables(){
   var N = G.N;
-  if (ISAX !== null && SE === N * N) return;
-  SE = N * N;
+  if (ISAX !== null && SE === N * N && SE_W === G.W && SE_H === G.H) return;
+  SE = N * N; SE_W = G.W; SE_H = G.H;
   EA = new Int8Array(SE);
   ADJ = new Array(N); NBR = new Array(N);
   ISB = new Uint8Array(N); ISAX = new Int8Array(N); ISAY = new Int8Array(N);
@@ -6983,14 +6984,14 @@ function exRootPass(ordered, pos, root, restrict, d, lo, hi, key0, prevK, extlen
             ⇒ 对手不能胜且任何 trail 都交还到 W_mover 内 ⇒ 我方下一回合必胜。
    ============================================================ */
 var SK_CAP = 600;
-var SK_N = 0, SK_A = null, SK_VIS = null, SK_W0 = null, SK_W1 = null, SK_EK = null, SK_XI = null;
+var SK_N = 0, SK_W = 0, SK_H = 0, SK_A = null, SK_VIS = null, SK_W0 = null, SK_W1 = null, SK_EK = null, SK_XI = null;
 var SK_HITS = 0, SK_TRIED = 0, SK_NODES = 0, SK_ABORT = 0;
 
 function skInit(){
   buildTables();
   var N = G.N;
-  if (SK_N === N && SK_A) return;
-  SK_N = N;
+  if (SK_N === N && SK_W === G.W && SK_H === G.H && SK_A) return;
+  SK_N = N; SK_W = G.W; SK_H = G.H;
   SK_A = new Uint8Array(N); SK_VIS = new Uint8Array(N);
   SK_W0 = new Uint8Array(N); SK_W1 = new Uint8Array(N);
   SK_XI = new Int16Array(N * N); SK_XI.fill(-1);

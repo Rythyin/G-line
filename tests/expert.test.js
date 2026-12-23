@@ -120,6 +120,37 @@ ok(boards >= 20, `对照盘面 ${boards} 个（${cells} 格）`);
 ok(mism === 0, `W 表与 computeVRT 逐点一致（不一致 ${mism} 格）`);
 
 /* ============================================================
+   B2. 同面积旋转棋盘切换：扁平拓扑必须随 W/H 重建（不能只看 N）
+   ============================================================ */
+console.log('\n--- B2. 换棋盘拓扑刷新 ---');
+let rotBad = 0, rotCases = 0;
+for (const [v, h] of [['s','sh'], ['m','mh'], ['xs','xsh'], ['l','lh']]){
+  fresh(v);                         // 先在纵版建好旧拓扑并走几步
+  A.buildTables(); A.syncSearch();
+  for (let k = 0; k < 8 && G.winner === null; k++){
+    const ms = A.movesAt(G.pos, G.restrict); if (!ms.length) break;
+    A.applyMove(ms[(k*3+1) % ms.length].to); flush();
+  }
+  const oldN = G.N;
+  G.size = h; A.newGame(); flush(); // 换成旋转横版：N 相同、W/H 互换
+  if (G.N !== oldN) { rotBad++; console.log(`  ${v}→${h}: N 变了 ${oldN}→${G.N}`); continue; }
+  A.buildTables(); A.syncSearch(); A.ttClear();
+  for (const t of [0, 1]){
+    const Wv = A.computeVRT(G.owner, t, 60), Ev = A.exWin(t);
+    for (let q = 0; q < G.N; q++){
+      rotCases++;
+      if ((Wv[q] > 0) !== (Ev[q] > 0)) rotBad++;
+    }
+  }
+  /* 换盘后 AI 确实能走一手合法着法且不抛错 */
+  G.diff = 'expert'; G.budgetOverride = BUDGET;
+  const mv = A.aiThink();
+  if (!mv || !A.movesAt(G.pos, G.restrict).some(x => x.to === mv.to)) rotBad++;
+}
+ok(rotCases > 0, `旋转换盘对照 ${rotCases} 格`);
+ok(rotBad === 0, `同面积旋转盘切换后拓扑立即刷新（不一致 ${rotBad}）`);
+
+/* ============================================================
    C. 运行时入口 + 变体退回
    ============================================================ */
 console.log('\n--- C. 运行时入口 ---');
